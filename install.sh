@@ -7,7 +7,7 @@
 # checks it against the release's SHA256SUMS, and puts it in $PAWABASE_INSTALL_DIR (default ~/.local/bin).
 # When there is no binary for your system it builds one with `cargo install --git` instead.
 #
-#   PAWABASE_VERSION=v0.1.1   install that release instead of the latest
+#   PAWABASE_VERSION=v0.1.2   install that release instead of the latest
 set -eu
 
 REPO="Pawabase/pawabase-cli"

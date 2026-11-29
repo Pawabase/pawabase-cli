@@ -5,13 +5,25 @@ deploy it, install an app into an empty environment, and roll back. It talks onl
 
 ## Install
 
+macOS and Linux:
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Pawabase/pawabase-cli/main/install.sh | sh
 ```
 
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Pawabase/pawabase-cli/main/install.ps1 | iex
+```
+
+Releases have binaries for macOS (Intel and Apple Silicon), Linux (x86_64 and arm64, static, any distribution) and Windows
+(x64 and Arm). On Windows the binary goes in `%LOCALAPPDATA%\pawabase\bin`, which is added to your PATH, and the login is
+saved in `%APPDATA%\pawabase\credentials.json`.
+
 The script downloads the binary for your system from this repository's
 [releases](https://github.com/Pawabase/pawabase-cli/releases), checks it against `SHA256SUMS`, and puts it in `~/.local/bin`.
-Set `PAWABASE_INSTALL_DIR` to put it elsewhere, or `PAWABASE_VERSION=v0.1.1` to pin a release.
+Set `PAWABASE_INSTALL_DIR` to put it elsewhere, or `PAWABASE_VERSION=v0.1.2` to pin a release.
 
 With Rust installed you can build it yourself instead:
 
