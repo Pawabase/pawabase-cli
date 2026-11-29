@@ -1,0 +1,27 @@
+[package]
+name = "pawabase-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Build and deploy Pawabase apps written in .pwa"
+license = "MIT"
+repository = "https://github.com/Pawabase/pawabase-cli"
+readme = "README.md"
+publish = false
+
+[[bin]]
+name = "pawabase"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive", "env"] }
+rpassword = "7.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+ureq = "3.5"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
