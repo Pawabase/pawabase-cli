@@ -11,7 +11,7 @@ curl -fsSL https://raw.githubusercontent.com/Pawabase/pawabase-cli/main/install.
 
 The script downloads the binary for your system from this repository's
 [releases](https://github.com/Pawabase/pawabase-cli/releases), checks it against `SHA256SUMS`, and puts it in `~/.local/bin`.
-Set `PAWABASE_INSTALL_DIR` to put it elsewhere, or `PAWABASE_VERSION=v0.1.0` to pin a release.
+Set `PAWABASE_INSTALL_DIR` to put it elsewhere, or `PAWABASE_VERSION=v0.1.1` to pin a release.
 
 With Rust installed you can build it yourself instead:
 
