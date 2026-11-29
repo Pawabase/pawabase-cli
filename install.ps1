@@ -4,7 +4,7 @@
 #
 # Downloads the release binary from https://github.com/Pawabase/pawabase-cli/releases, checks it against the
 # release's SHA256SUMS, puts it in $env:PAWABASE_INSTALL_DIR (default %LOCALAPPDATA%\pawabase\bin) and adds that
-# folder to your user PATH. Set $env:PAWABASE_VERSION = "v0.1.2" to install that release instead of the latest.
+# folder to your user PATH. Set $env:PAWABASE_VERSION = "v0.1.3" to install that release instead of the latest.
 $ErrorActionPreference = "Stop"
 
 $repo = "Pawabase/pawabase-cli"

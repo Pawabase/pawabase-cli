@@ -405,6 +405,23 @@ fn init(folder: &Path, name: Option<String>) -> Outcome {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The revision the folder was pulled at, but only when deploying back to that environment: a folder pulled from
+/// staging and deployed to production has no revision of production's, and sending staging's would always be stale.
+fn revision_for(folder: &Path, r: &Resolved) -> Option<String> {
+    let state = folder::state(folder);
+    // A file that names no environment (written by an older tool) is taken to be for this one.
+    let same_env = state.env.as_deref().is_none_or(|env| env == r.env);
+    let same_api = state
+        .url
+        .as_deref()
+        .is_none_or(|url| url.trim_end_matches('/') == r.url.trim_end_matches('/'));
+    if same_env && same_api {
+        state.revision
+    } else {
+        None
+    }
+}
+
 fn files_of(result: &Value) -> Result<BTreeMap<String, String>, String> {
     serde_json::from_value(result.get("files").cloned().unwrap_or(json!({}))).map_err(|_| {
         "the server sent files in a shape this version does not know: update pawabase".to_string()
@@ -487,7 +504,7 @@ fn deploy(folder: &Path, yes: bool, note: &str, values: &Values, target: Target)
     let mut body = json!({
         "files": files,
         "variables": variables(values)?,
-        "revision": folder::state(folder).revision,
+        "revision": revision_for(folder, &r),
         "allow_destructive": yes,
         "note": note,
     });

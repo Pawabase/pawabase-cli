@@ -78,14 +78,14 @@ pub fn change(c: &Value) -> String {
             )
         })
         .unwrap_or_default();
-    format!(
-        "  {} {} {}{}{}",
-        mark(text(c, "action")),
-        text(c, "kind"),
-        text(c, "key"),
-        rows,
-        loses
-    )
+    // `settings`, `auth`, `mail_kit` and `status_page` are named by their kind: `~ auth`, not `~ auth auth`.
+    let (kind, key) = (text(c, "kind"), text(c, "key"));
+    let name = if key.is_empty() || key == kind {
+        kind.to_string()
+    } else {
+        format!("{kind} {key}")
+    };
+    format!("  {} {}{}{}", mark(text(c, "action")), name, rows, loses)
 }
 
 pub fn changes(list: Option<&Value>) -> usize {
@@ -178,6 +178,8 @@ mod tests {
         assert_eq!(problem(&p), "tables.pwa:4: error: unknown type");
         let c = json!({"action": "delete", "kind": "field", "key": "posts.body", "loses": ["12 values"]});
         assert_eq!(change(&c), "  - field posts.body  ! 12 values");
+        let single = json!({"action": "update", "kind": "auth", "key": "auth"});
+        assert_eq!(change(&single), "  ~ auth");
     }
 
     #[test]
