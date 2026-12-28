@@ -1,0 +1,40 @@
+{
+  "name": "@pawabase/cli",
+  "version": "0.3.0",
+  "description": "The Pawabase command line and terminal UI",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Pawabase/pawabase-cli.git"
+  },
+  "homepage": "https://github.com/Pawabase/pawabase-cli",
+  "bin": {
+    "pawabase": "bin/pawabase.js"
+  },
+  "files": [
+    "bin",
+    "scripts",
+    "native",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "postinstall": "node scripts/install.js"
+  },
+  "optionalDependencies": {
+    "@pawabase/cli-darwin-arm64": "0.3.0",
+    "@pawabase/cli-darwin-x64": "0.3.0",
+    "@pawabase/cli-linux-arm64": "0.3.0",
+    "@pawabase/cli-linux-x64": "0.3.0",
+    "@pawabase/cli-win32-arm64": "0.3.0",
+    "@pawabase/cli-win32-x64": "0.3.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "pawabase",
+    "cli",
+    "tui"
+  ]
+}

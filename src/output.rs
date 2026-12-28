@@ -1,192 +1,143 @@
-//! What the CLI prints: problems as `file:line: severity: message`, changes as `+ kind key`.
+//! Branded terminal output: banners, panels, tables, and errors.
 
-use std::io::IsTerminal;
-
+use crate::{brand, json};
 use serde_json::Value;
+use std::io::{self, Write};
 
-fn paint(code: &str, text: &str) -> String {
-    if std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
-        format!("\x1b[{code}m{text}\x1b[0m")
-    } else {
-        text.to_string()
+pub fn say(text: impl AsRef<str>) {
+    println!("{}", text.as_ref());
+}
+
+#[allow(dead_code)]
+pub fn warn(text: impl AsRef<str>) {
+    eprintln!("{}", brand::paint(brand::WARN, text.as_ref()));
+}
+
+pub fn fail(text: impl AsRef<str>) -> ! {
+    eprintln!(
+        "{}  {}",
+        brand::paint(brand::DANGER, "error"),
+        text.as_ref()
+    );
+    std::process::exit(1);
+}
+
+pub fn ok(text: impl AsRef<str>) {
+    say(format!(
+        "{}  {}",
+        brand::paint(brand::OK, "ok"),
+        text.as_ref()
+    ));
+}
+
+pub fn banner() {
+    say(brand::banner(env!("CARGO_PKG_VERSION")));
+    say("");
+}
+
+pub fn heading(title: &str) {
+    say(format!(
+        "{}  {}",
+        brand::paint(brand::BRAND, brand::mark()),
+        brand::bold(title)
+    ));
+}
+
+pub fn kv(rows: &[(&str, String)]) {
+    let width = rows.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
+    for (key, value) in rows {
+        say(format!(
+            "  {:<width$}  {}",
+            brand::dim(key),
+            value,
+            width = width
+        ));
     }
 }
 
-pub fn dim(text: &str) -> String {
-    paint("2", text)
+pub fn panel(title: &str, rows: &[(&str, String)]) {
+    heading(title);
+    kv(rows);
 }
 
-pub fn mark(action: &str) -> String {
-    match action {
-        "create" => paint("32", "+"),
-        "update" => paint("33", "~"),
-        "delete" => paint("31", "-"),
-        _ => "?".to_string(),
-    }
+pub fn json_out(value: &Value) {
+    say(json::pretty(value));
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
-    value.get(key).and_then(Value::as_str).unwrap_or("")
-}
-
-pub fn problem(p: &Value) -> String {
-    let severity = match text(p, "severity") {
-        "" => "error",
-        other => other,
-    };
-    let line = p
-        .get("line")
-        .map(|l| l.to_string())
-        .unwrap_or_else(|| "1".into());
-    let label = if severity == "error" {
-        paint("31", severity)
-    } else {
-        paint("33", severity)
-    };
-    format!(
-        "{}:{}: {}: {}",
-        text(p, "file"),
-        line,
-        label,
-        text(p, "message")
-    )
-}
-
-pub fn problems(list: Option<&Value>) {
-    for p in list.and_then(Value::as_array).into_iter().flatten() {
-        eprintln!("{}", problem(p));
-    }
-}
-
-pub fn change(c: &Value) -> String {
-    let loses = c
-        .get("loses")
-        .and_then(Value::as_array)
-        .filter(|l| !l.is_empty())
-        .map(|l| {
-            let parts: Vec<&str> = l.iter().filter_map(Value::as_str).collect();
-            format!("  {}", paint("31", &format!("! {}", parts.join("; "))))
-        })
-        .unwrap_or_default();
-    let rows = c
-        .get("rows")
-        .and_then(Value::as_u64)
-        .map(|n| {
-            format!(
-                "  {}",
-                dim(&format!("({n} rows, only into an empty table)"))
-            )
-        })
-        .unwrap_or_default();
-    // `settings`, `auth`, `mail_kit` and `status_page` are named by their kind: `~ auth`, not `~ auth auth`.
-    let (kind, key) = (text(c, "kind"), text(c, "key"));
-    let name = if key.is_empty() || key == kind {
-        kind.to_string()
-    } else {
-        format!("{kind} {key}")
-    };
-    format!("  {} {}{}{}", mark(text(c, "action")), name, rows, loses)
-}
-
-pub fn changes(list: Option<&Value>) -> usize {
-    let items = list.and_then(Value::as_array).cloned().unwrap_or_default();
-    for c in &items {
-        println!("{}", change(c));
-    }
-    items.len()
-}
-
-/// Values the server shows only once (keys it made, for example), by name.
-pub fn revealed(value: Option<&Value>) {
-    let Some(Value::Object(map)) = value else {
+pub fn table(headers: &[&str], rows: &[Vec<String>]) {
+    if rows.is_empty() {
+        say(brand::dim("  none"));
         return;
-    };
-    for (name, shown) in map {
-        match shown {
-            // Installing into several environments nests them by environment.
-            Value::Object(inner) => {
-                for (key, v) in inner {
-                    println!(
-                        "  {name} {key} {} {}",
-                        dim("— shown once:"),
-                        v.as_str()
-                            .map(str::to_string)
-                            .unwrap_or_else(|| v.to_string())
-                    );
-                }
+    }
+    let mut widths: Vec<usize> = headers.iter().map(|h| h.len()).collect();
+    for row in rows {
+        for (i, cell) in row.iter().enumerate() {
+            if i < widths.len() {
+                widths[i] = widths[i].max(cell.chars().count());
             }
-            v => println!(
-                "  {name} {} {}",
-                dim("— shown once:"),
-                v.as_str()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| v.to_string())
-            ),
         }
     }
-}
-
-/// A 422 body that is a list of field errors.
-pub fn validation(items: &[Value]) -> String {
-    let parts: Vec<String> = items
-        .iter()
-        .map(|e| {
-            let at = e
-                .get("loc")
-                .and_then(Value::as_array)
-                .map(|l| {
-                    l.iter()
-                        .map(|p| {
-                            p.as_str()
-                                .map(str::to_string)
-                                .unwrap_or_else(|| p.to_string())
-                        })
-                        .collect::<Vec<_>>()
-                        .join(".")
-                })
-                .unwrap_or_default();
-            format!("{at}: {}", text(e, "msg"))
-        })
-        .collect();
-    if parts.is_empty() {
-        "the request was refused".into()
-    } else {
-        parts.join("; ")
-    }
-}
-
-pub fn counts(value: Option<&Value>) -> String {
-    let Some(Value::Object(map)) = value else {
-        return String::new();
+    let line = |cells: &[String]| {
+        cells
+            .iter()
+            .enumerate()
+            .map(|(i, cell)| {
+                format!(
+                    "{cell:<width$}",
+                    width = widths.get(i).copied().unwrap_or(cell.len())
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("  ")
     };
-    map.iter()
-        .filter(|(_, n)| n.as_u64().unwrap_or(0) > 0)
-        .map(|(kind, n)| format!("{n} {}", kind.replace('_', " ")))
-        .collect::<Vec<_>>()
-        .join(", ")
+    say(format!(
+        "  {}",
+        brand::dim(&line(
+            &headers.iter().map(|h| h.to_string()).collect::<Vec<_>>()
+        ))
+    ));
+    say(format!(
+        "  {}",
+        brand::dim(
+            &widths
+                .iter()
+                .map(|w| "─".repeat(*w))
+                .collect::<Vec<_>>()
+                .join("  ")
+        )
+    ));
+    for row in rows {
+        say(format!("  {}", line(row)));
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
+pub fn ask(prompt: &str) -> String {
+    eprint!("{prompt}");
+    let _ = io::stderr().flush();
+    let mut line = String::new();
+    let _ = io::stdin().read_line(&mut line);
+    line.trim().to_owned()
+}
 
-    #[test]
-    fn prints_problems_and_changes_like_a_compiler() {
-        std::env::set_var("NO_COLOR", "1");
-        let p = json!({"file": "tables.pwa", "line": 4, "severity": "error", "message": "unknown type"});
-        assert_eq!(problem(&p), "tables.pwa:4: error: unknown type");
-        let c = json!({"action": "delete", "kind": "field", "key": "posts.body", "loses": ["12 values"]});
-        assert_eq!(change(&c), "  - field posts.body  ! 12 values");
-        let single = json!({"action": "update", "kind": "auth", "key": "auth"});
-        assert_eq!(change(&single), "  ~ auth");
-    }
-
-    #[test]
-    fn counts_leave_out_what_is_not_there() {
-        assert_eq!(
-            counts(Some(&json!({"tables": 3, "flows": 0, "seed_rows": 2}))),
-            "3 tables, 2 seed rows"
-        );
-    }
+pub fn help() {
+    banner();
+    say(brand::bold("Start"));
+    say("  pawabase init [folder]          start a local instance and a project");
+    say("  pawabase start | stop | status  the local instance");
+    say("  pawabase tui                    open the terminal UI");
+    say("");
+    say(brand::bold("Connect"));
+    say("  pawabase connect [url]          self-hosted, with an access token");
+    say("  pawabase connect --cloud        Pawabase Cloud, in the browser");
+    say("  pawabase logout                 forget the saved login");
+    say("");
+    say(brand::bold("Manage"));
+    say("  overview  tables  policies  rows  sql  logs  audit");
+    say("  functions  users  keys  jobs  buckets  webhooks");
+    say("  realtime  mail  settings  doctor  open");
+    say("");
+    say(brand::dim("  pawabase <command> --help    every flag"));
+    say(brand::dim(
+        "  --json                       raw answers, for scripts",
+    ));
 }

@@ -1,0 +1,13 @@
+{
+  "name": "@pawabase/cli-win32-x64",
+  "version": "0.3.0",
+  "description": "Pawabase CLI binary for Windows on x64",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Pawabase/pawabase-cli.git"
+  },
+  "os": ["win32"],
+  "cpu": ["x64"],
+  "files": ["pawabase.exe"]
+}

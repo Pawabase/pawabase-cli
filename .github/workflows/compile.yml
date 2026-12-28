@@ -1,0 +1,48 @@
+name: Compile
+
+# Builds the installable pawabase binary for every release target.
+# Download the artifacts from the workflow run, or wait for a v* tag to publish them.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  compile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: musl tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq musl-tools
+      - name: Build
+        shell: bash
+        run: |
+          cargo build --locked --release --target ${{ matrix.target }}
+          mkdir -p dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/${{ matrix.target }}/release/pawabase.exe" dist/pawabase.exe
+            7z a -tzip "pawabase-${{ matrix.target }}.zip" ./dist/pawabase.exe
+          else
+            cp "target/${{ matrix.target }}/release/pawabase" dist/pawabase
+            tar -czf "pawabase-${{ matrix.target }}.tar.gz" -C dist pawabase
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pawabase-${{ matrix.target }}
+          path: pawabase-${{ matrix.target }}.*
+          if-no-files-found: error

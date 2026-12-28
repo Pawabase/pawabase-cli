@@ -1,0 +1,19 @@
+{
+  "name": "@pawabase/cli-darwin-x64",
+  "version": "0.3.0",
+  "description": "Pawabase CLI binary for macOS on Intel",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Pawabase/pawabase-cli.git"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "pawabase"
+  ]
+}

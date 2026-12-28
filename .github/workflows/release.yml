@@ -1,6 +1,7 @@
 name: Release
 
-# A pushed tag such as v0.1.0 builds the binaries and attaches them, with SHA256SUMS, to a GitHub release.
+# A pushed tag such as v0.3.0 builds the binaries, attaches them with SHA256SUMS,
+# packs the npm packages, and publishes those packages when NPM_TOKEN is set.
 on:
   push:
     tags: ["v*"]
@@ -45,13 +46,32 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
       - run: sha256sum pawabase-*.tar.gz pawabase-*.zip > SHA256SUMS
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Pack npm packages
+        run: node scripts/pack-npm.mjs --from .
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes ""
-          gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --clobber pawabase-*.tar.gz pawabase-*.zip SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --clobber \
+            pawabase-*.tar.gz pawabase-*.zip SHA256SUMS npm/dist/*.tgz
+      - name: Publish npm packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "NPM_TOKEN is not set; npm packages are attached to the GitHub release."
+            exit 0
+          fi
+          echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > .npmrc
+          for pkg in npm/dist/*.tgz; do
+            npm publish "$pkg" --access public
+          done

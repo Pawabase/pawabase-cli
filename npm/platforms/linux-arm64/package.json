@@ -1,0 +1,13 @@
+{
+  "name": "@pawabase/cli-linux-arm64",
+  "version": "0.3.0",
+  "description": "Pawabase CLI binary for Linux on ARM",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Pawabase/pawabase-cli.git"
+  },
+  "os": ["linux"],
+  "cpu": ["arm64"],
+  "files": ["pawabase"]
+}

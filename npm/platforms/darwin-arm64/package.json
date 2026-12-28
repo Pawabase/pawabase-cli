@@ -1,0 +1,13 @@
+{
+  "name": "@pawabase/cli-darwin-arm64",
+  "version": "0.3.0",
+  "description": "Pawabase CLI binary for macOS on Apple silicon",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Pawabase/pawabase-cli.git"
+  },
+  "os": ["darwin"],
+  "cpu": ["arm64"],
+  "files": ["pawabase"]
+}

@@ -1,1 +1,10 @@
-target/
+/target/
+.pawabase/
+.DS_Store
+npm/**/*.tgz
+npm/dist/
+.npm-test/
+npm/cli/native/
+npm/cli/LICENSE
+npm/platforms/*/pawabase
+npm/platforms/*/pawabase.exe
