@@ -1,16 +1,8 @@
-# Publishes the npm packages attached to a GitHub release. Release calls this for every new
+# Publishes the npm packages attached to a GitHub release. Release starts this for every new
 # tag; it can also be run by hand for an existing one (Actions > Publish to npm).
 name: Publish to npm
 
 on:
-  workflow_call:
-    inputs:
-      tag:
-        required: true
-        type: string
-    secrets:
-      NPM_TOKEN:
-        required: false
   workflow_dispatch:
     inputs:
       tag:
@@ -18,24 +10,20 @@ on:
         required: true
         type: string
 
+# No token: npm trusts this workflow file by name (trusted publishing). Renaming it breaks publishing.
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       TAG: ${{ inputs.tag }}
     steps:
-      - name: Check the token
-        run: |
-          [ -n "$NODE_AUTH_TOKEN" ] || { echo "::error::The NPM_TOKEN secret is not set"; exit 1; }
-
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
+          node-version: 24
 
       - name: Download the packages
         env:
