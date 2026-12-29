@@ -1,7 +1,7 @@
 name: Release
 
 # A pushed tag such as v0.3.0 builds the binaries, attaches them with SHA256SUMS,
-# packs the npm packages, and publishes those packages when NPM_TOKEN is set.
+# packs the npm packages, and publishes them with publish-npm.yml (needs NPM_TOKEN).
 on:
   push:
     tags: ["v*"]
@@ -63,15 +63,11 @@ jobs:
             || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes ""
           gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --clobber \
             pawabase-*.tar.gz pawabase-*.zip SHA256SUMS npm/dist/*.tgz
-      - name: Publish npm packages
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "NPM_TOKEN is not set; npm packages are attached to the GitHub release."
-            exit 0
-          fi
-          echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > .npmrc
-          for pkg in npm/dist/*.tgz; do
-            npm publish "$pkg" --access public
-          done
+
+  npm:
+    needs: release
+    uses: ./.github/workflows/publish-npm.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
