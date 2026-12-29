@@ -1,10 +1,11 @@
 //! Managing a connected project.
 
+use super::source;
 use super::Command;
 use crate::{api::Client, json, output};
 use clap::Subcommand;
 use serde_json::{json, Value};
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub enum Tables {
@@ -69,8 +70,9 @@ pub enum Functions {
     Show {
         name: String,
     },
+    /// Deploy a file, or a folder whose index.ts imports the others
     Deploy {
-        file: PathBuf,
+        path: PathBuf,
         #[arg(long)]
         name: Option<String>,
         #[arg(long, default_value = "key")]
@@ -79,8 +81,9 @@ pub enum Functions {
     Invoke {
         name: String,
     },
+    /// Say what would stop a file or folder from deploying
     Check {
-        file: PathBuf,
+        path: PathBuf,
     },
     Logs {
         name: Option<String>,
@@ -361,16 +364,14 @@ fn functions(client: &Client, command: Option<Functions>, as_json: bool) -> Resu
             client.get(&format!("/functions/v1/manage/functions/{name}")),
             true,
         ),
-        Some(Functions::Deploy { file, name, access }) => {
-            let source = fs::read_to_string(&file).map_err(|e| e.to_string())?;
-            let name = name.unwrap_or_else(|| {
-                file.file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("hello")
-                    .to_owned()
-            });
+        Some(Functions::Deploy { path, name, access }) => {
+            let mut body = source::read(&path)?;
+            let name = name
+                .or_else(|| source::name(&path))
+                .unwrap_or_else(|| "hello".to_owned());
+            body["name"] = json!(name);
+            body["access"] = json!(access);
             let existing = client.get(&format!("/functions/v1/manage/functions/{name}"));
-            let body = json!({"name": name, "source": source, "access": access});
             if existing.is_ok() {
                 show(
                     client.patch(&format!("/functions/v1/manage/functions/{name}"), &body),
@@ -387,16 +388,13 @@ fn functions(client: &Client, command: Option<Functions>, as_json: bool) -> Resu
             client.post(&format!("/functions/v1/{name}"), &json!({})),
             true,
         ),
-        Some(Functions::Check { file }) => {
-            let source = fs::read_to_string(&file).map_err(|e| e.to_string())?;
-            show(
-                client.post(
-                    "/functions/v1/manage/functions/check",
-                    &json!({"source": source}),
-                ),
-                true,
-            )
-        }
+        Some(Functions::Check { path }) => show(
+            client.post(
+                "/functions/v1/manage/functions/check",
+                &source::read(&path)?,
+            ),
+            true,
+        ),
         Some(Functions::Logs { name }) => {
             let mut path = "/functions/v1/manage/runs?per_page=20".to_owned();
             if let Some(name) = name {

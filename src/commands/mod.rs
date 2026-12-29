@@ -1,6 +1,7 @@
 //! Every command the CLI understands.
 
 mod manage;
+mod source;
 
 use crate::{config, connect, local, output, session, tui};
 use clap::{CommandFactory, Parser, Subcommand};
