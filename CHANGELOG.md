@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - `init`, `start` and `stop` run one Docker container for each project, from `pawabase/pawabase`, with Postgres inside. A separate `pawabase-server` and `PAWABASE_BIN` are no longer used.
 - Says whether Docker is missing or only not running, and downloads the image the first time.
