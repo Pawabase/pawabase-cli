@@ -34,7 +34,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Start a local Pawabase and a new project
+    /// Make a new project here and start it in Docker
     Init {
         #[arg(default_value = ".")]
         folder: PathBuf,
@@ -42,9 +42,9 @@ pub enum Command {
         #[arg(long)]
         name: Option<String>,
     },
-    /// Start the local instance for this project
+    /// Start this project's container
     Start,
-    /// Stop the local instance for this project
+    /// Stop this project's container. The data stays
     Stop,
     /// What this folder and login are pointed at
     Status,

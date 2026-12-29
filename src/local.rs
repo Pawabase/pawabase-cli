@@ -1,4 +1,4 @@
-//! Starting a Pawabase on this computer: Postgres, then the server.
+//! A Pawabase on this computer: one Docker container for each project, with its database inside.
 
 use crate::{config, output};
 use serde_json::json;
@@ -25,17 +25,47 @@ pub fn dir_for(name: &str) -> PathBuf {
     config::data_dir().join("instances").join(name)
 }
 
+/// The image a project runs, unless `PAWABASE_IMAGE` names another.
+const IMAGE: &str = "pawabase/pawabase:2.3.0";
+/// Put on the containers made here, so one made by something else is never touched.
+const LABEL: &str = "com.pawabase.cli";
+
+fn image() -> String {
+    env::var("PAWABASE_IMAGE")
+        .ok()
+        .filter(|i| !i.is_empty())
+        .unwrap_or_else(|| IMAGE.to_owned())
+}
+
+/// The name of a project's container and of its volume. Docker allows fewer characters than a
+/// folder name does.
+fn container(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "_.-".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("pawabase-{safe}")
+}
+
 pub fn start(name: &str) -> Result<Instance, String> {
+    require_docker()?;
     let dir = dir_for(name);
-    fs::create_dir_all(dir.join("data")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let env_path = dir.join(".env");
     if !env_path.exists() {
-        write_env(&dir, name)?;
+        write_env(&dir)?;
     }
     let env = read_env(&env_path)?;
-    start_postgres(&dir, &env)?;
-    start_server(&dir, &env)?;
-    wait_up(&env.url)?;
+    let image = image();
+    ensure_image(&image)?;
+    ensure_container(&container(name), &image, &env_path, env.port)?;
+    wait_up(&container(name), &env.url)?;
     Ok(Instance {
         name: name.to_owned(),
         dir,
@@ -46,28 +76,18 @@ pub fn start(name: &str) -> Result<Instance, String> {
     })
 }
 
+/// Stops the container. The data stays in its volume.
 pub fn stop(name: &str) -> Result<(), String> {
-    let dir = dir_for(name);
-    stop_pid(&dir.join("pawabase.pid"));
-    if dir.join("pg").exists() {
-        if let Some(pg_ctl) = find_bin(&["pg_ctl"]) {
-            let _ = Command::new(pg_ctl)
-                .args(["-D", dir.join("pg").to_str().unwrap(), "stop", "-m", "fast"])
-                .status();
-        }
+    require_docker()?;
+    let container = container(name);
+    if inspect(&container, "{{.Id}}").is_none() {
+        return Err(format!("{name} has no local instance."));
     }
-    let container = format!("pawabase-{name}");
-    let _ = Command::new("docker")
-        .args(["stop", &container])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    Ok(())
+    docker(&["stop", &container]).map(|_| ())
 }
 
 pub fn status(name: &str) -> String {
-    let dir = dir_for(name);
-    let env = read_env(&dir.join(".env")).ok();
+    let env = read_env(&dir_for(name).join(".env")).ok();
     match env {
         Some(env) if health(&env.url) => format!("{} is up at {}", name, env.url),
         Some(env) => format!("{} is not answering at {}", name, env.url),
@@ -78,30 +98,35 @@ pub fn status(name: &str) -> String {
 struct Env {
     url: String,
     port: u16,
-    pg_port: u16,
-    secret: String,
-    password: String,
     admin_email: String,
     admin_password: String,
-    publishable: String,
     secret_key: String,
 }
 
-fn write_env(dir: &Path, name: &str) -> Result<(), String> {
+/// The settings of a new project. The container reads this file, so no value is on a command line.
+fn write_env(dir: &Path) -> Result<(), String> {
     let port = free_port(8000)?;
-    let pg_port = free_port(5432)?;
     let text = format!(
-        "NAME={name}\nPORT={port}\nPG_PORT={pg_port}\nPUBLIC_URL=http://127.0.0.1:{port}\n\
-         POSTGRES_PASSWORD={}\nPAWABASE_SECRET={}\nPUBLISHABLE_KEY=pb_pk_{}\nSECRET_KEY=pb_sk_{}\n\
+        "PORT={port}\nPUBLIC_URL=http://127.0.0.1:{port}\nPAWABASE_SECRET={}\n\
+         PUBLISHABLE_KEY=pb_pk_{}\nSECRET_KEY=pb_sk_{}\n\
          ADMIN_EMAIL=admin@example.com\nADMIN_PASSWORD={}\n",
-        word(32),
-        word(48),
-        word(32),
-        word(32),
-        word(16),
+        word(48)?,
+        word(32)?,
+        word(32)?,
+        word(16)?,
     );
-    fs::write(dir.join(".env"), text).map_err(|e| e.to_string())?;
-    Ok(())
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    use std::io::Write;
+    options
+        .open(dir.join(".env"))
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .map_err(|e| e.to_string())
 }
 
 fn read_env(path: &Path) -> Result<Env, String> {
@@ -114,292 +139,118 @@ fn read_env(path: &Path) -> Result<Env, String> {
     Ok(Env {
         url: get("PUBLIC_URL"),
         port: get("PORT").parse().unwrap_or(8000),
-        pg_port: get("PG_PORT").parse().unwrap_or(5432),
-        secret: get("PAWABASE_SECRET"),
-        password: get("POSTGRES_PASSWORD"),
         admin_email: get("ADMIN_EMAIL"),
         admin_password: get("ADMIN_PASSWORD"),
-        publishable: get("PUBLISHABLE_KEY"),
         secret_key: get("SECRET_KEY"),
     })
 }
 
-fn start_postgres(dir: &Path, env: &Env) -> Result<(), String> {
-    if postgres_up(env.pg_port) {
-        return Ok(());
-    }
-    if docker_ok() {
-        return start_postgres_docker(dir, env);
-    }
-    start_postgres_local(dir, env)
-}
-
-fn start_postgres_docker(dir: &Path, env: &Env) -> Result<(), String> {
-    let name = format!(
-        "pawabase-{}",
-        dir.file_name().and_then(|s| s.to_str()).unwrap_or("local")
-    );
-    if postgres_up(env.pg_port) {
-        return Ok(());
-    }
-    let exists = Command::new("docker")
-        .args(["ps", "-aq", "-f", &format!("name=^{name}$")])
-        .output()
-        .ok()
-        .is_some_and(|o| !o.stdout.is_empty());
-    if exists {
-        let _ = Command::new("docker").args(["start", &name]).status();
-        if wait_pg(env.pg_port).is_ok() {
-            return Ok(());
-        }
-        let _ = Command::new("docker").args(["rm", "-f", &name]).status();
-    }
+/// Says which of the two is wrong: Docker is not there, or it is not running.
+fn require_docker() -> Result<(), String> {
     let status = Command::new("docker")
-        .args([
-            "run",
-            "-d",
-            "--name",
-            &name,
-            "-e",
-            &format!("POSTGRES_PASSWORD={}", env.password),
-            "-e",
-            "POSTGRES_DB=pawabase",
-            "-p",
-            &format!("127.0.0.1:{}:5432", env.pg_port),
-            "pgvector/pgvector:pg16",
-        ])
+        .args(["info"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .status();
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        Ok(_) => Err("Docker is installed but not running. Start it (Docker Desktop, or `colima start`), then try again.".into()),
+        Err(_) => Err("Docker is needed to run Pawabase on this computer. Install it from https://docs.docker.com/get-docker/ and try again.".into()),
+    }
+}
+
+/// Runs a Docker command, and gives back what Docker said when it fails.
+fn docker(args: &[&str]) -> Result<String, String> {
+    let output = Command::new("docker")
+        .args(args)
+        .output()
         .map_err(|e| format!("docker: {e}"))?;
-    if !status.success() {
-        return Err("Docker could not start Postgres.".into());
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    } else {
+        Err(format!(
+            "docker {}: {}",
+            args[0],
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
     }
-    wait_pg(env.pg_port)
 }
 
-fn start_postgres_local(dir: &Path, env: &Env) -> Result<(), String> {
-    let initdb = find_bin(&["initdb"])
-        .ok_or("Install Postgres, or start Docker, so a local instance can keep its data.")?;
-    let pg_ctl = find_bin(&["pg_ctl"]).ok_or("pg_ctl was not found.")?;
-    let data = dir.join("pg");
-    if !data.join("PG_VERSION").exists() {
-        let status = Command::new(&initdb)
-            .args([
-                "-D",
-                data.to_str().unwrap(),
-                "-U",
-                "postgres",
-                "--auth=trust",
-                "--no-instructions",
-            ])
-            .status()
-            .map_err(|e| e.to_string())?;
-        if !status.success() {
-            return Err("initdb failed.".into());
-        }
-    }
-    let log = dir.join("postgres.log");
-    let status = Command::new(pg_ctl)
-        .args([
-            "-D",
-            data.to_str().unwrap(),
-            "-l",
-            log.to_str().unwrap(),
-            "-o",
-            &format!("-p {} -k {}", env.pg_port, dir.display()),
-            "start",
-        ])
-        .status()
-        .map_err(|e| e.to_string())?;
-    if !status.success() && !postgres_up(env.pg_port) {
-        return Err(format!("Postgres did not start. See {}.", log.display()));
-    }
-    wait_pg(env.pg_port)?;
-    let createdb = find_bin(&["createdb"]);
-    if let Some(createdb) = createdb {
-        let _ = Command::new(createdb)
-            .args([
-                "-h",
-                "127.0.0.1",
-                "-p",
-                &env.pg_port.to_string(),
-                "-U",
-                "postgres",
-                "pawabase",
-            ])
-            .status();
-    }
-    Ok(())
+fn inspect(container: &str, format: &str) -> Option<String> {
+    docker(&["container", "inspect", "-f", format, container]).ok()
 }
 
-fn start_server(dir: &Path, env: &Env) -> Result<(), String> {
-    if health(&env.url) {
+fn ensure_image(image: &str) -> Result<(), String> {
+    if docker(&["image", "inspect", "-f", "{{.Id}}", image]).is_ok() {
         return Ok(());
     }
-    let bin = find_server()?;
-    let db = format!(
-        "postgres://postgres:{}@127.0.0.1:{}/pawabase",
-        env.password, env.pg_port
-    );
-    // Local trust auth: the password in the URL is unused, and that is fine.
-    let db = if docker_ok() {
-        db
+    output::say(format!("Downloading {image}. This happens once."));
+    // Docker's own progress is shown; with --json it goes to stderr, so the answer stays clean.
+    let status = Command::new("docker")
+        .args(["pull", image])
+        .stdout(std::io::stderr())
+        .status()
+        .map_err(|e| format!("docker: {e}"))?;
+    if status.success() {
+        Ok(())
     } else {
-        format!("postgres://postgres@127.0.0.1:{}/pawabase", env.pg_port)
-    };
-    let log = fs::File::create(dir.join("pawabase.log")).map_err(|e| e.to_string())?;
-    let err = log.try_clone().map_err(|e| e.to_string())?;
-    let mut command = Command::new(&bin);
-    command
-        .current_dir(dir)
-        .env("DATABASE_URL", db)
-        .env("PAWABASE_SECRET", &env.secret)
-        .env("PUBLIC_URL", &env.url)
-        .env("LISTEN", format!("127.0.0.1:{}", env.port))
-        .env("DATA", dir.join("data"))
-        .env("PUBLISHABLE_KEY", &env.publishable)
-        .env("SECRET_KEY", &env.secret_key)
-        .env("ADMIN_EMAIL", &env.admin_email)
-        .env("ADMIN_PASSWORD", &env.admin_password)
-        .env("STUDIO", studio_dir(&bin))
-        .stdout(Stdio::from(log))
-        .stderr(Stdio::from(err));
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let child = command
-        .spawn()
-        .map_err(|e| format!("could not start {}: {e}", bin.display()))?;
-    fs::write(dir.join("pawabase.pid"), child.id().to_string()).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-fn find_server() -> Result<PathBuf, String> {
-    if let Ok(path) = env::var("PAWABASE_BIN") {
-        let path = PathBuf::from(path);
-        if path.exists() {
-            return Ok(path);
-        }
-        return Err(format!("PAWABASE_BIN={} is not there.", path.display()));
-    }
-    if let Some(path) = find_bin(&["pawabase-server"]) {
-        return Ok(path);
-    }
-    if let Ok(cli) = env::current_exe() {
-        if let Some(dir) = cli.parent() {
-            let beside = dir.join("pawabase-server");
-            if beside.is_file() {
-                return Ok(beside);
-            }
-        }
-    }
-    for path in server_candidates() {
-        if looks_like_server(&path) {
-            return Ok(path);
-        }
-    }
-    Err("No Pawabase server found. Install the pawabase program as pawabase-server, or set PAWABASE_BIN to it.".into())
-}
-
-fn server_candidates() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Some(path) = find_bin(&["pawabase"]) {
-        out.push(path);
-    }
-    if let Ok(cli) = env::current_exe() {
-        out.push(cli);
-    }
-    if let Ok(dir) = env::current_dir() {
-        out.push(dir.join("pawabase/target/debug/pawabase"));
-        out.push(dir.join("pawabase/target/release/pawabase"));
-        out.push(dir.join("../pawabase/target/debug/pawabase"));
-        out.push(dir.join("../pawabase/target/release/pawabase"));
-        out.push(dir.join("target/debug/pawabase"));
-        out.push(dir.join("target/release/pawabase"));
-    }
-    out
-}
-
-fn looks_like_server(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    if let Ok(cli) = env::current_exe() {
-        if same_file(path, &cli) {
-            return false;
-        }
-    }
-    Command::new(path)
-        .arg("version")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .is_some_and(|text| text.trim().starts_with('2'))
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
+        Err(format!("Docker could not download {image}."))
     }
 }
 
-fn studio_dir(bin: &Path) -> PathBuf {
-    if let Ok(dir) = env::var("STUDIO") {
-        let dir = PathBuf::from(dir);
-        if dir.join("_shell.html").exists() {
-            return dir;
+/// Starts the project's container, making it first if there is none. One made from another image
+/// is made again; the data is in the volume, not in the container.
+fn ensure_container(name: &str, image: &str, env_path: &Path, port: u16) -> Result<(), String> {
+    if let Some(found) = inspect(
+        name,
+        &format!("{{{{index .Config.Labels \"{LABEL}\"}}}} {{{{.Config.Image}}}}"),
+    ) {
+        let Some(was) = found.strip_prefix("1 ") else {
+            return Err(format!("A container called {name} is already there and this command did not make it. If an older CLI made it, save its data, remove it with `docker rm {name}`, and start again."));
+        };
+        if was == image {
+            return docker(&["start", name]).map(|_| ());
         }
+        docker(&["rm", "-f", name])?;
     }
-    let mut candidates = Vec::new();
-    if let Some(parent) = bin.parent() {
-        candidates.push(parent.join("studio"));
-        candidates.push(parent.join("../studio/dist/client"));
-        candidates.push(parent.join("../../pawabase/studio/dist/client"));
-    }
-    if let Ok(mut dir) = env::current_dir() {
-        loop {
-            candidates.push(dir.join("studio/dist/client"));
-            candidates.push(dir.join("pawabase/studio/dist/client"));
-            if !dir.pop() {
-                break;
-            }
-        }
-    }
-    for candidate in candidates {
-        if candidate.join("_shell.html").exists() {
-            return candidate;
-        }
-    }
-    PathBuf::from("studio/dist/client")
+    let env_file = env_path.to_string_lossy();
+    let publish = format!("127.0.0.1:{port}:8000");
+    let volume = format!("{name}:/data");
+    let label = format!("{LABEL}=1");
+    docker(&[
+        "run",
+        "-d",
+        "--name",
+        name,
+        "--label",
+        &label,
+        "--env-file",
+        &env_file,
+        "-p",
+        &publish,
+        "-v",
+        &volume,
+        image,
+    ])
+    .map(|_| ())
 }
 
-fn wait_up(url: &str) -> Result<(), String> {
+fn wait_up(container: &str, url: &str) -> Result<(), String> {
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(90) {
+    while start.elapsed() < Duration::from_secs(120) {
         if health(url) {
             return Ok(());
         }
-        thread::sleep(Duration::from_millis(250));
-    }
-    Err(format!("Pawabase did not answer at {url}."))
-}
-
-fn wait_pg(port: u16) -> Result<(), String> {
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(30) {
-        if postgres_up(port) {
-            return Ok(());
+        if inspect(container, "{{.State.Running}}").as_deref() != Some("true") {
+            return Err(format!(
+                "Pawabase stopped while starting. See: docker logs {container}"
+            ));
         }
-        thread::sleep(Duration::from_millis(250));
+        thread::sleep(Duration::from_millis(500));
     }
-    Err("Postgres did not start.".into())
+    Err(format!(
+        "Pawabase did not answer at {url}. See: docker logs {container}"
+    ))
 }
 
 fn health(url: &str) -> bool {
@@ -412,46 +263,6 @@ fn health(url: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn postgres_up(port: u16) -> bool {
-    std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
-}
-
-fn docker_ok() -> bool {
-    Command::new("docker")
-        .args(["info"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
-fn find_bin(names: &[&str]) -> Option<PathBuf> {
-    let path = env::var_os("PATH").unwrap_or_default();
-    for dir in env::split_paths(&path) {
-        for name in names {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    for prefix in [
-        "/opt/local/bin",
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/usr/lib/postgresql/16/bin",
-    ] {
-        for name in names {
-            let candidate = PathBuf::from(prefix).join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
 fn free_port(from: u16) -> Result<u16, String> {
     for port in from..from + 200 {
         if TcpListener::bind(("127.0.0.1", port)).is_ok() {
@@ -461,27 +272,10 @@ fn free_port(from: u16) -> Result<u16, String> {
     Err("no free port".into())
 }
 
-fn stop_pid(path: &Path) {
-    if let Ok(text) = fs::read_to_string(path) {
-        if let Ok(pid) = text.trim().parse::<i32>() {
-            let _ = Command::new("kill").arg(pid.to_string()).status();
-        }
-        let _ = fs::remove_file(path);
-    }
-}
-
-fn word(n: usize) -> String {
-    let mut buf = vec![0u8; n];
-    if let Ok(mut file) = fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = file.read_exact(&mut buf);
-    }
-    buf.iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>()
-        .chars()
-        .take(n)
-        .collect()
+fn word(n: usize) -> Result<String, String> {
+    let mut buf = vec![0u8; n.div_ceil(2)];
+    getrandom::fill(&mut buf).map_err(|e| format!("no random numbers: {e}"))?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect::<String>()[..n].to_owned())
 }
 
 pub fn scaffold(folder: &Path, name: &str, url: &str) -> Result<(), String> {
