@@ -129,6 +129,7 @@ pawabase tables create posts --column title:text
 pawabase rows insert posts '{"title":"hello"}'
 pawabase sql "select * from posts"
 pawabase functions deploy functions/hello.ts
+pawabase functions deploy functions/signup     # a folder: index.ts, and what it imports
 pawabase logs
 pawabase open
 ```
