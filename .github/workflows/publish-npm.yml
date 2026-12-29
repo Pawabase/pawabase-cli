@@ -1,0 +1,58 @@
+# Publishes the npm packages attached to a GitHub release. Release calls this for every new
+# tag; it can also be run by hand for an existing one (Actions > Publish to npm).
+name: Publish to npm
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      NPM_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to publish, such as v0.3.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check the token
+        run: |
+          [ -n "$NODE_AUTH_TOKEN" ] || { echo "::error::The NPM_TOKEN secret is not set"; exit 1; }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Download the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "*.tgz" -D dist
+
+      # The platform packages go first, so @pawabase/cli never points at binaries that are missing.
+      - name: Publish
+        run: |
+          version="${TAG#v}"
+          publish() {
+            name=$(tar -xzOf "$1" package/package.json | node -pe 'JSON.parse(require("fs").readFileSync(0)).name')
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already published"
+            else
+              npm publish "$1" --access public
+            fi
+          }
+          for pkg in dist/pawabase-cli-{darwin,linux,win32}-*.tgz; do publish "$pkg"; done
+          publish "dist/pawabase-cli-$version.tgz"
