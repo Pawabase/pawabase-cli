@@ -122,8 +122,8 @@ pub fn ask(prompt: &str) -> String {
 pub fn help() {
     banner();
     say(brand::bold("Start"));
-    say("  pawabase init [folder]          start a local instance and a project");
-    say("  pawabase start | stop | status  the local instance");
+    say("  pawabase init [folder]          a new project, running in Docker");
+    say("  pawabase start | stop | status  its container");
     say("  pawabase tui                    open the terminal UI");
     say("");
     say(brand::bold("Connect"));

@@ -45,7 +45,7 @@ npx @pawabase/cli --help
 cargo install --locked --git https://github.com/Pawabase/pawabase-cli
 ```
 
-The server is a separate program. Install it as `pawabase-server`, or set `PAWABASE_BIN`.
+Running Pawabase on your computer needs Docker. Nothing else has to be installed.
 
 ## Start
 
@@ -55,7 +55,7 @@ cd my-app
 pawabase tui
 ```
 
-`init` starts Postgres and Pawabase, writes the project files, and saves the instance secret as this machine's access token. Secrets stay in `~/.pawabase/instances/<name>/.env`.
+`init` checks that Docker is running, downloads `pawabase/pawabase` if it is not there yet, and starts one container for the project, with its database inside. The data stays in a Docker volume named `pawabase-<project>`; `stop` and `start` keep it. Secrets stay in `~/.pawabase/instances/<name>/.env`. Set `PAWABASE_IMAGE` to run another version.
 
 ## Connect
 

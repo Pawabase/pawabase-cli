@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `init`, `start` and `stop` run one Docker container for each project, from `pawabase/pawabase`, with Postgres inside. A separate `pawabase-server` and `PAWABASE_BIN` are no longer used.
+- Says whether Docker is missing or only not running, and downloads the image the first time.
+- A project started by an earlier version keeps its data where it was; it is not moved over.
+
 ## 0.3.0
 
 - Terminal UI for the whole project: overview, tables, SQL, logs, functions, users, keys, jobs, files, policies, webhooks, realtime, mail, settings.
