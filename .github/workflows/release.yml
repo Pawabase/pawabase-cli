@@ -1,7 +1,7 @@
 name: Release
 
 # A pushed tag such as v0.3.0 builds the binaries, attaches them with SHA256SUMS,
-# packs the npm packages, and publishes them with publish-npm.yml (needs NPM_TOKEN).
+# packs the npm packages, and starts publish-npm.yml to publish them.
 on:
   push:
     tags: ["v*"]
@@ -66,8 +66,10 @@ jobs:
 
   npm:
     needs: release
-    uses: ./.github/workflows/publish-npm.yml
-    with:
-      tag: ${{ github.ref_name }}
-    secrets:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run publish-npm.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f tag="$GITHUB_REF_NAME"
