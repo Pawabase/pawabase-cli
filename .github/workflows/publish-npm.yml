@@ -42,5 +42,5 @@ jobs:
               npm publish "$1" --access public
             fi
           }
-          for pkg in dist/pawabase-cli-{darwin,linux,win32}-*.tgz; do publish "$pkg"; done
-          publish "dist/pawabase-cli-$version.tgz"
+          for pkg in ./dist/pawabase-cli-{darwin,linux,win32}-*.tgz; do publish "$pkg"; done
+          publish "./dist/pawabase-cli-$version.tgz"
